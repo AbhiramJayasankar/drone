@@ -1,0 +1,167 @@
+﻿"""Grid world environment used by the drone simulation."""
+from __future__ import annotations
+
+from collections import deque
+import random
+from dataclasses import dataclass, field
+from typing import Deque, Dict, FrozenSet, Iterable, Optional, Sequence, Set, Tuple
+
+from .config import DEFAULT_GRID, DEFAULT_LEARNING, GridPoint, GridSettings, LearningSettings
+
+Action = int
+
+ACTION_VECTORS: Dict[Action, Tuple[int, int]] = {
+    0: (-1, 0),  # up
+    1: (1, 0),   # down
+    2: (0, -1),  # left
+    3: (0, 1),   # right
+}
+
+ACTION_NAMES = {
+    0: "up",
+    1: "down",
+    2: "left",
+    3: "right",
+}
+
+
+@dataclass(frozen=True)
+class GridSnapshot:
+    """Immutable view of the grid layout for rendering."""
+
+    rows: int
+    cols: int
+    start: GridPoint
+    goal: GridPoint
+    obstacles: FrozenSet[GridPoint]
+
+
+@dataclass
+class GridWorld:
+    """Simple 2D grid with obstacles, start, and goal positions."""
+
+    settings: GridSettings = field(default_factory=lambda: DEFAULT_GRID)
+    rewards: LearningSettings = field(default_factory=lambda: DEFAULT_LEARNING)
+    obstacles: Optional[Set[GridPoint]] = None
+    rng: random.Random = field(default_factory=random.Random)
+
+    def __post_init__(self) -> None:
+        if self.obstacles is None:
+            self.obstacles = self._generate_obstacles()
+        self._current_state: GridPoint = self.settings.start
+
+    def reset(self) -> GridPoint:
+        """Reset the environment to the start state."""
+        self._current_state = self.settings.start
+        return self._current_state
+
+    def step(self, action: Action) -> Tuple[GridPoint, float, bool]:
+        """Apply an action, returning (next_state, reward, done)."""
+        if action not in ACTION_VECTORS:
+            raise ValueError(f"Invalid action: {action}")
+
+        proposed = self._apply_action(self._current_state, ACTION_VECTORS[action])
+        reward = 0.0
+        done = False
+
+        if proposed == self.settings.goal:
+            reward = self.rewards.reward_goal
+            done = True
+            self._current_state = proposed
+        elif not self._is_within_bounds(proposed) or proposed in self.obstacles:
+            reward = self.rewards.reward_obstacle
+            done = False
+        else:
+            reward = self.rewards.reward_step
+            self._current_state = proposed
+
+        return self._current_state, reward, done
+
+    def get_actions(self) -> Sequence[Action]:
+        return tuple(ACTION_VECTORS.keys())
+
+    def get_state(self) -> GridPoint:
+        return self._current_state
+
+    def iter_states(self) -> Iterable[GridPoint]:
+        for row in range(self.settings.rows):
+            for col in range(self.settings.cols):
+                yield (row, col)
+
+    def make_snapshot(self) -> GridSnapshot:
+        return GridSnapshot(
+            rows=self.settings.rows,
+            cols=self.settings.cols,
+            start=self.settings.start,
+            goal=self.settings.goal,
+            obstacles=frozenset(self.obstacles or set()),
+        )
+
+    def clone(self) -> "GridWorld":
+        return GridWorld(
+            settings=self.settings,
+            rewards=self.rewards,
+            obstacles=set(self.obstacles) if self.obstacles else None,
+            rng=random.Random(self.rng.random()),
+        )
+
+    def _generate_obstacles(self) -> Set[GridPoint]:
+        obstacles: Set[GridPoint] = set()
+        attempt = 0
+        while True:
+            attempt += 1
+            obstacles.clear()
+            self.rng.seed(self.settings.random_seed + attempt)
+            while len(obstacles) < self.settings.obstacle_count:
+                point = (
+                    self.rng.randrange(self.settings.rows),
+                    self.rng.randrange(self.settings.cols),
+                )
+                if point in (self.settings.start, self.settings.goal):
+                    continue
+                obstacles.add(point)
+            if self._has_path(obstacles):
+                return set(obstacles)
+
+    def _has_path(self, obstacles: Set[GridPoint]) -> bool:
+        """Breadth-first search to ensure the goal is reachable."""
+        frontier: Deque[GridPoint] = deque([self.settings.start])
+        visited: Set[GridPoint] = {self.settings.start}
+        while frontier:
+            row, col = frontier.popleft()
+            if (row, col) == self.settings.goal:
+                return True
+            for dr, dc in ACTION_VECTORS.values():
+                nxt = (row + dr, col + dc)
+                if nxt in visited:
+                    continue
+                if not self._is_within_bounds(nxt):
+                    continue
+                if nxt in obstacles:
+                    continue
+                frontier.append(nxt)
+                visited.add(nxt)
+        return False
+
+    def _is_within_bounds(self, point: GridPoint) -> bool:
+        row, col = point
+        return 0 <= row < self.settings.rows and 0 <= col < self.settings.cols
+
+    @staticmethod
+    def _apply_action(point: GridPoint, delta: Tuple[int, int]) -> GridPoint:
+        return point[0] + delta[0], point[1] + delta[1]
+
+
+def create_default_world() -> GridWorld:
+    """Factory that mirrors the defaults used across the project."""
+    base_world = GridWorld(settings=DEFAULT_GRID, rewards=DEFAULT_LEARNING)
+    base_world.reset()
+    return base_world
+
+def clone_world(world: GridWorld) -> GridWorld:
+    """Create a lightweight copy with identical configuration and layout."""
+    return GridWorld(
+        settings=world.settings,
+        rewards=world.rewards,
+        obstacles=set(world.obstacles) if world.obstacles else None,
+    )
