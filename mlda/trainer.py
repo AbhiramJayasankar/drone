@@ -48,7 +48,7 @@ class DroneTrainer:
     # ------------------------------------------------------------------
     def configure_drones(self, count: int) -> None:
         capped = max(1, min(count, self.simulation_settings.max_parallel_drones))
-        if capped == len(self.drones):
+        if capped == len(self.drones) and self.drones:
             return
         self.drones = []
         self._steps_in_episode = []
@@ -112,12 +112,13 @@ class DroneTrainer:
         current = self.grid_settings.start
         path: List[GridPoint] = [current]
         visited = {current}
-        for _ in range(self.grid_settings.rows * self.grid_settings.cols):
+        max_hops = self.grid_settings.rows * self.grid_settings.cols * self.grid_settings.layers
+        for _ in range(max_hops):
             if current == self.grid_settings.goal:
                 break
             action = drone.best_action(current)
-            delta = ACTION_VECTORS[action]
-            current = (current[0] + delta[0], current[1] + delta[1])
+            dr, dc, dl = ACTION_VECTORS[action]
+            current = (current[0] + dr, current[1] + dc, current[2] + dl)
             if current in visited:
                 break
             path.append(current)

@@ -10,18 +10,22 @@ from .config import DEFAULT_GRID, DEFAULT_LEARNING, GridPoint, GridSettings, Lea
 
 Action = int
 
-ACTION_VECTORS: Dict[Action, Tuple[int, int]] = {
-    0: (-1, 0),  # up
-    1: (1, 0),   # down
-    2: (0, -1),  # left
-    3: (0, 1),   # right
+ACTION_VECTORS: Dict[Action, Tuple[int, int, int]] = {
+    0: (-1, 0, 0),  # north
+    1: (1, 0, 0),   # south
+    2: (0, -1, 0),  # west
+    3: (0, 1, 0),   # east
+    4: (0, 0, -1),  # down
+    5: (0, 0, 1),   # up
 }
 
 ACTION_NAMES = {
-    0: "up",
-    1: "down",
-    2: "left",
-    3: "right",
+    0: "north",
+    1: "south",
+    2: "west",
+    3: "east",
+    4: "down",
+    5: "up",
 }
 
 
@@ -31,6 +35,7 @@ class GridSnapshot:
 
     rows: int
     cols: int
+    layers: int
     start: GridPoint
     goal: GridPoint
     obstacles: FrozenSet[GridPoint]
@@ -38,7 +43,7 @@ class GridSnapshot:
 
 @dataclass
 class GridWorld:
-    """Simple 2D grid with obstacles, start, and goal positions."""
+    """Simple 3D grid with obstacles, start, and goal positions."""
 
     settings: GridSettings = field(default_factory=lambda: DEFAULT_GRID)
     rewards: LearningSettings = field(default_factory=lambda: DEFAULT_LEARNING)
@@ -70,7 +75,6 @@ class GridWorld:
             self._current_state = proposed
         elif not self._is_within_bounds(proposed) or proposed in self.obstacles:
             reward = self.rewards.reward_obstacle
-            done = False
         else:
             reward = self.rewards.reward_step
             self._current_state = proposed
@@ -84,14 +88,16 @@ class GridWorld:
         return self._current_state
 
     def iter_states(self) -> Iterable[GridPoint]:
-        for row in range(self.settings.rows):
-            for col in range(self.settings.cols):
-                yield (row, col)
+        for layer in range(self.settings.layers):
+            for row in range(self.settings.rows):
+                for col in range(self.settings.cols):
+                    yield (row, col, layer)
 
     def make_snapshot(self) -> GridSnapshot:
         return GridSnapshot(
             rows=self.settings.rows,
             cols=self.settings.cols,
+            layers=self.settings.layers,
             start=self.settings.start,
             goal=self.settings.goal,
             obstacles=frozenset(self.obstacles or set()),
@@ -116,6 +122,7 @@ class GridWorld:
                 point = (
                     self.rng.randrange(self.settings.rows),
                     self.rng.randrange(self.settings.cols),
+                    self.rng.randrange(self.settings.layers),
                 )
                 if point in (self.settings.start, self.settings.goal):
                     continue
@@ -128,11 +135,11 @@ class GridWorld:
         frontier: Deque[GridPoint] = deque([self.settings.start])
         visited: Set[GridPoint] = {self.settings.start}
         while frontier:
-            row, col = frontier.popleft()
-            if (row, col) == self.settings.goal:
+            row, col, layer = frontier.popleft()
+            if (row, col, layer) == self.settings.goal:
                 return True
-            for dr, dc in ACTION_VECTORS.values():
-                nxt = (row + dr, col + dc)
+            for dr, dc, dl in ACTION_VECTORS.values():
+                nxt = (row + dr, col + dc, layer + dl)
                 if nxt in visited:
                     continue
                 if not self._is_within_bounds(nxt):
@@ -144,12 +151,16 @@ class GridWorld:
         return False
 
     def _is_within_bounds(self, point: GridPoint) -> bool:
-        row, col = point
-        return 0 <= row < self.settings.rows and 0 <= col < self.settings.cols
+        row, col, layer = point
+        return (
+            0 <= row < self.settings.rows
+            and 0 <= col < self.settings.cols
+            and 0 <= layer < self.settings.layers
+        )
 
     @staticmethod
-    def _apply_action(point: GridPoint, delta: Tuple[int, int]) -> GridPoint:
-        return point[0] + delta[0], point[1] + delta[1]
+    def _apply_action(point: GridPoint, delta: Tuple[int, int, int]) -> GridPoint:
+        return point[0] + delta[0], point[1] + delta[1], point[2] + delta[2]
 
 
 def create_default_world() -> GridWorld:
