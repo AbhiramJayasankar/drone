@@ -15,8 +15,6 @@ ACTION_VECTORS: Dict[Action, Tuple[int, int, int]] = {
     1: (1, 0, 0),   # south
     2: (0, -1, 0),  # west
     3: (0, 1, 0),   # east
-    4: (0, 0, -1),  # down
-    5: (0, 0, 1),   # up
 }
 
 ACTION_NAMES = {
@@ -24,8 +22,6 @@ ACTION_NAMES = {
     1: "south",
     2: "west",
     3: "east",
-    4: "down",
-    5: "up",
 }
 
 
@@ -57,6 +53,7 @@ class GridWorld:
 
     def reset(self) -> GridPoint:
         """Reset the environment to the start state."""
+        self.obstacles = self._generate_obstacles()
         self._current_state = self.settings.start
         return self._current_state
 
@@ -65,7 +62,19 @@ class GridWorld:
         if action not in ACTION_VECTORS:
             raise ValueError(f"Invalid action: {action}")
 
-        proposed = self._apply_action(self._current_state, ACTION_VECTORS[action])
+        # Stochastic action: sometimes actions fail or drift
+        actual_action = action
+        if self.rng.random() < self.rewards.action_failure_rate:
+            # Action fails: either no movement or random drift
+            if self.rng.random() < 0.5:
+                # No movement (action completely fails)
+                return self._current_state, self.rewards.reward_step * 2, False  # Extra penalty
+            else:
+                # Random drift to adjacent action
+                available_actions = list(ACTION_VECTORS.keys())
+                actual_action = self.rng.choice(available_actions)
+
+        proposed = self._apply_action(self._current_state, ACTION_VECTORS[actual_action])
         reward = 0.0
         done = False
 
@@ -117,7 +126,8 @@ class GridWorld:
         while True:
             attempt += 1
             obstacles.clear()
-            self.rng.seed(self.settings.random_seed + attempt)
+            import time
+            self.rng.seed(int(time.time() * 1000) + attempt)
             while len(obstacles) < self.settings.obstacle_count:
                 point = (
                     self.rng.randrange(self.settings.rows),
@@ -161,6 +171,30 @@ class GridWorld:
     @staticmethod
     def _apply_action(point: GridPoint, delta: Tuple[int, int, int]) -> GridPoint:
         return point[0] + delta[0], point[1] + delta[1], point[2] + delta[2]
+
+    def get_obstacle_distances(self, position: GridPoint) -> Tuple[int, ...]:
+        """Get distance to nearest obstacle in each direction (N, S, W, E)."""
+        distances = []
+        for action_vector in ACTION_VECTORS.values():
+            distance = 0
+            current = position
+            while True:
+                distance += 1
+                next_pos = self._apply_action(current, action_vector)
+                if not self._is_within_bounds(next_pos) or next_pos in self.obstacles:
+                    break
+                current = next_pos
+            distances.append(distance)
+        return tuple(distances)
+
+    def get_goal_direction(self, position: GridPoint) -> Tuple[int, int, int]:
+        """Get relative vector from current position to goal (2D only)."""
+        return (
+            self.settings.goal[0] - position[0],
+            self.settings.goal[1] - position[1],
+            0  # No Z-axis in 2D
+        )
+
 
 
 def create_default_world() -> GridWorld:
